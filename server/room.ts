@@ -2,7 +2,7 @@ import { Room, Client } from 'colyseus';
 import { Schema, MapSchema, type } from '@colyseus/schema';
 import {
   SLOTS, WEAPONS, WeaponId, ZONE, EYE, VEHICLES, VehicleKind, LootKind, LOOT_WEIGHTS,
-  buildings, towns, covers, heightAt, solidAt, blocked, isRoad, step, Input,
+  buildings, towns, covers, heightAt, solidAt, surfaceAt, blocked, isRoad, step, Input,
 } from '../shared/game';
 
 class Player extends Schema {
@@ -13,6 +13,7 @@ class Player extends Schema {
   @type('string') weapon = 'pistol'; @type('string') other = ''; @type('uint8') ammo = 15; @type('boolean') reloading = false;
   @type('uint8') meds = 0; @type('uint8') nades = 2; @type('string') vehicle = '';
   @type('uint16') kills = 0; @type('uint32') seq = 0;
+  @type('boolean') voice = false; @type('boolean') talk = false; // voice chat joined / currently speaking
 }
 class Loot extends Schema { @type('string') kind = ''; @type('number') x = 0; @type('number') y = 0; @type('number') z = 0; }
 class Vehicle extends Schema {
@@ -48,6 +49,7 @@ export class BattleRoom extends Room<State> {
   bullets: Bullet[] = [];
   grenades = new Map<string, Grenade>();
   roadT = new Map<string, number>();
+  chatAt = new Map<string, number>();
   stage = 0; zoneT = 0; from = { x: 0, z: 0, r: 380 }; time = 0; uid = 0;
 
   onCreate() {
@@ -74,6 +76,26 @@ export class BattleRoom extends Room<State> {
       if (len > 0.5 && len < 1.5) this.throwNade(c.sessionId, m.x / len, m.y / len, m.z / len);
     });
     this.onMessage('name', (c, n: string) => { const p = this.state.players.get(c.sessionId); if (p && typeof n === 'string') p.name = n.trim().slice(0, 12) || 'Player'; });
+
+    // ----- voice chat: the server only relays the WebRTC handshake, audio goes player to player -----
+    this.onMessage('voice', (c, v: boolean) => { const p = this.state.players.get(c.sessionId); if (p) { p.voice = !!v; if (!v) p.talk = false; } });
+    this.onMessage('talk', (c, v: boolean) => { const p = this.state.players.get(c.sessionId); if (p?.voice) p.talk = !!v; });
+    this.onMessage('rtc', (c, m: { to: string; d: any }) => {
+      const a = this.state.players.get(c.sessionId), b = this.state.players.get(m?.to);
+      if (!a?.voice || !b?.voice || b.bot || !m.d || JSON.stringify(m.d).length > 6000) return;
+      this.clients.find(x => x.sessionId === m.to)?.send('rtc', { from: c.sessionId, d: m.d });
+    });
+    // ----- text chat: everyone hears the living, the dead only talk to the dead -----
+    this.onMessage('chat', (c, t: string) => {
+      const p = this.state.players.get(c.sessionId), now = Date.now();
+      if (!p || typeof t !== 'string' || now - (this.chatAt.get(c.sessionId) ?? 0) < 700) return;
+      t = t.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 80);
+      if (!t) return;
+      this.chatAt.set(c.sessionId, now);
+      const msg = { name: p.name, text: t, dead: !p.alive };
+      for (const cl of this.clients) if (p.alive || this.state.players.get(cl.sessionId)?.alive === false) cl.send('chat', msg);
+    });
+
     this.onMessage('reload', c => this.reload(c.sessionId));
     this.onMessage('use', c => this.use(c.sessionId));
     this.onMessage('heal', c => this.heal(c.sessionId));
@@ -85,7 +107,7 @@ export class BattleRoom extends Room<State> {
   onJoin(c: Client, o: { name?: string }) {
     this.add(c.sessionId, String(o?.name || 'Player').slice(0, 12), false);
   }
-  onLeave(c: Client) { this.unseat(c.sessionId); this.state.players.delete(c.sessionId); this.data.delete(c.sessionId); }
+  onLeave(c: Client) { this.unseat(c.sessionId); this.state.players.delete(c.sessionId); this.data.delete(c.sessionId); this.chatAt.delete(c.sessionId); }
 
   // ---------- world: loot and vehicles ----------
   roll(): LootKind {
@@ -307,7 +329,7 @@ export class BattleRoom extends Room<State> {
     if (a && by !== id) { a.damage += dealt; this.clients.find(c => c.sessionId === by)?.send('hit'); }
     if (from) this.clients.find(c => c.sessionId === id)?.send('dmg', from);
     if (p.hp > 0) return;
-    p.alive = false;
+    p.alive = false; p.talk = false;
     this.unseat(id);
     for (const [i, w] of [p.weapon, p.other].filter(w => w && w !== 'pistol').entries()) this.spawnLoot(w, p.x + i * 0.9, p.z); // death drop
     if (p.meds) this.spawnLoot('medkit', p.x - 0.9, p.z);
@@ -366,22 +388,43 @@ export class BattleRoom extends Room<State> {
       if (alive[0]) this.stats(alive[0][0]);
     }
   }
+
+  // ---------- bullet impacts (the client draws holes, dust, blood and sparks from these) ----------
+  // kind: 0 ground · 1 wall · 2 tree · 3 rock · 4 player · 5 vehicle
+  mark(k: number, x: number, y: number, z: number, nx: number, ny: number, nz: number) {
+    this.broadcast('hole', [k, x, y, z, nx, ny, nz].map(v => Math.round(v * 100) / 100));
+  }
+  splat(k: number, b: Bullet) { // hit a player or vehicle: the "surface" faces back along the bullet
+    const l = Math.hypot(b.vx, b.vy, b.vz) || 1;
+    this.mark(k, b.x, b.y, b.z, -b.vx / l, -b.vy / l, -b.vz / l);
+  }
+  impact(ax: number, ay: number, az: number, bx: number, by: number, bz: number) {
+    let lo = 0, hi = 1; // find the exact point where the bullet entered the solid
+    for (let i = 0; i < 5; i++) {
+      const m = (lo + hi) / 2;
+      if (solidAt(ax + (bx - ax) * m, ay + (by - ay) * m, az + (bz - az) * m)) hi = m; else lo = m;
+    }
+    const h = surfaceAt(ax + (bx - ax) * hi, ay + (by - ay) * hi, az + (bz - az) * hi);
+    this.mark(h.k, h.x, h.y, h.z, h.nx, h.ny, h.nz);
+  }
   moveBullets(dt: number) {
     this.bullets = this.bullets.filter(b => {
       const sp = Math.hypot(b.vx, b.vy, b.vz), steps = Math.ceil((sp * dt) / 0.25), h = dt / steps, s = WEAPONS[b.w];
       for (let n = 0; n < steps; n++) {
+        const px = b.x, py = b.y, pz = b.z;
         b.vy -= 9.8 * h; b.x += b.vx * h; b.y += b.vy * h; b.z += b.vz * h; b.dist += sp * h;
-        if (solidAt(b.x, b.y, b.z)) return false;
+        if (solidAt(b.x, b.y, b.z)) { this.impact(px, py, pz, b.x, b.y, b.z); return false; }
         const fall = b.dist <= s.range * 0.5 ? 1 : Math.max(0.4, 1 - (b.dist - s.range * 0.5) / (s.range * 1.2)); // damage drops with distance
         for (const [vid, v] of this.state.vehicles.entries()) {
           if (b.owner === v.driver || b.owner === v.rider) continue;
-          if (Math.hypot(b.x - v.x, b.z - v.z) < 1.7 && b.y > v.y && b.y < v.y + 1.8) { this.hurtVehicle(vid, v, s.dmg * 0.6 * fall, b.owner); return false; }
+          if (Math.hypot(b.x - v.x, b.z - v.z) < 1.7 && b.y > v.y && b.y < v.y + 1.8) { this.splat(5, b); this.hurtVehicle(vid, v, s.dmg * 0.6 * fall, b.owner); return false; }
         }
         for (const [id, p] of this.state.players.entries()) {
           if (id === b.owner || !p.alive || p.vehicle) continue;
           const dx = Math.hypot(b.x - p.x, b.z - p.z), up = b.y - p.y, top = EYE[p.stance] + 0.25;
           if (dx > 0.55 || up < 0 || up > top) continue;
           const head = up > top - 0.4 && dx < 0.3, limb = !head && (up < top * 0.45 || dx > 0.35), o = this.state.players.get(b.owner);
+          this.splat(4, b);
           this.damage(id, s.dmg * fall * (head ? s.head : limb ? 0.7 : 1), b.owner, s.name + (head ? ' headshot' : ''), head, o && { x: o.x, z: o.z });
           return false;
         }
