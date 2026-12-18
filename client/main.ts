@@ -5,6 +5,8 @@ import {
   HALF, SLOTS, WEAPONS, VEHICLES, LOOT_NAMES, EYE, walls, covers, buildings, towns, roads, peaks,
   heightAt, isRoad, step, Body, Input, WeaponId,
 } from '../shared/game';
+import { createFx } from './fx';
+import { createComms } from './comms';
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector(s) as T;
 
@@ -43,6 +45,9 @@ if (cfg.shadow) {
 }
 scene.add(new THREE.HemisphereLight(0xcfe8ff, 0x55663a, 1.3), sun, sun.target);
 
+// bullet marks + voice/text chat (see fx.ts and comms.ts)
+const fx = createFx(scene, camera, quality);
+let comms: ReturnType<typeof createComms> | undefined;
 
 // ---------- player name (saved on this device) ----------
 const nameBox = $<HTMLInputElement>('#name');
@@ -127,6 +132,15 @@ const sfx = {
     else { burst(o, t, 0.06, 'bandpass', 900, 2, 1); burst(o, t + 0.09, 0.05, 'highpass', 2500, 1, 0.8); }
   },
   hitmarker() { if (!sfx.ready()) return; const o = out(0.35), t = actx!.currentTime; tone(o, t, 0.07, 1900, 1300, 0.8, 'square'); },
+  impact(k: number, x: number, y: number, z: number) { // bullet hitting a wall / tree / ground / player / car near you
+    if (!sfx.ready()) return;
+    const { d, pan } = spatial(x, y, z); if (d > 40) return;
+    const v = 0.5 * near(d); if (v < 0.04) return;
+    const o = out(v, pan, 6000), t = actx!.currentTime;
+    if (k === 5) burst(o, t, 0.07, 'bandpass', 3200, 2, 0.8);
+    else if (k === 4) burst(o, t, 0.08, 'lowpass', 500, 0.8, 0.9);
+    else burst(o, t, 0.05, 'bandpass', k === 2 ? 900 : 1800, 1, 0.8);
+  },
   hurt() {
     if (!sfx.ready() || actx!.currentTime - lastHurt < 0.25) return; lastHurt = actx!.currentTime;
     const o = out(0.8), t = actx!.currentTime; tone(o, t, 0.22, 140, 55, 1); burst(o, t, 0.15, 'lowpass', 700, 0.7, 0.7);
@@ -481,6 +495,8 @@ async function connect() {
   const url = prod ? `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}` : `ws://${location.hostname}:2567`;
   room = await new Client(url).joinOrCreate('battle', { name: cleanName() });
   room.onMessage('kill', feed);
+  room.onMessage('hole', (h: number[]) => { fx.hit(h); sfx.impact(h[0], h[1], h[2], h[3]); }); // bullet hit something: leave a mark
+  comms = createComms(room, camera, coarse, () => renderer.domElement.requestPointerLock?.()); // voice + text chat
   room.onMessage('hit', () => { $('#cross').style.color = 'red'; setTimeout(() => ($('#cross').style.color = ''), 120); sfx.hitmarker(); });
   room.onMessage('dmg', (a: { x: number; z: number }) => { // red arrow pointing at whoever hit you
     const d = document.createElement('div'); d.className = 'dd f';
@@ -533,7 +549,11 @@ const touchBox = $<HTMLInputElement>('#usetouch');
 touchBox.checked = matchMedia('(pointer: coarse)').matches;
 $('#touch').hidden = !touchBox.checked;
 touchBox.onchange = () => ($('#touch').hidden = !touchBox.checked);
-const play = () => { (document.activeElement as HTMLElement)?.blur?.(); $('#menu').hidden = true; if (!touchBox.checked) renderer.domElement.requestPointerLock?.(); };
+const play = () => {
+  (document.activeElement as HTMLElement)?.blur?.(); $('#menu').hidden = true;
+  if (!touchBox.checked) renderer.domElement.requestPointerLock?.();
+  comms?.applyMenu(); // start / stop voice chat to match the menu choice (needs this tap to allow the mic)
+};
 $('#resume').onclick = play;
 $('#start').onclick = () => {
   if ($('#start').textContent === 'Play again') return location.reload();
@@ -684,8 +704,9 @@ renderer.setAnimationLoop(() => {
       b.position.y = lying ? 0.18 : 0; b.scale.y = st === 1 && o.alive ? 0.75 : 1;
       u.chute.visible = o.alive && alt > 6 && alt <= 45;
       if (u.flashT > 0 && (u.flashT -= dt) <= 0) u.flash.visible = false;
-      // name tag above other players
-      if (!mine && u.labelText !== o.name) { setLabel(u.label, o.name); u.labelText = o.name; }
+      // name tag above other players (shows a speaker icon while they talk on voice chat)
+      const tag = (o.talk ? '🔊 ' : '') + o.name;
+      if (!mine && u.labelText !== tag) { setLabel(u.label, tag); u.labelText = tag; }
       u.label.visible = !mine && o.alive && g.position.distanceTo(camera.position) < 90;
       // other players' footsteps, positional
       if (!mine && o.alive && !o.vehicle && alt < 1 && speed > 1.5) {
@@ -771,6 +792,7 @@ renderer.setAnimationLoop(() => {
       }
     }
     promptEl.textContent = hint; promptEl.hidden = !hint;
+    comms?.update(s, p, dt); // voice: mic gating, nearby links, volume and pan
     hud(s, p, myAlt);
   }
   // sky follows the camera, clouds drift, water ripples
@@ -788,5 +810,6 @@ renderer.setAnimationLoop(() => {
     b.m.scale.setScalar(0.5 + b.r * 0.5 * Math.sqrt(k)); (b.m.material as THREE.MeshBasicMaterial).opacity = 0.9 * (1 - k);
     if ((b.life -= dt) <= 0) { scene.remove(b.m); (b.m.material as THREE.Material).dispose(); booms.splice(i, 1); }
   }
+  fx.update(dt); // bullet marks and impact particles
   renderer.render(scene, camera);
 });
