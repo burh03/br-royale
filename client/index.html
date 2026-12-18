@@ -2,15 +2,18 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
 <title>Battle Royale</title>
 <link rel="manifest" href="/manifest.json">
 <meta name="theme-color" content="#0a1520">
 <style>
 body{margin:0;overflow:hidden;font:bold 14px system-ui;color:#fff;user-select:none;-webkit-user-select:none;touch-action:none;text-shadow:0 1px 3px #000}
 canvas{display:block}.f{position:fixed}[hidden]{display:none!important}
-#top,#feed,#cross,#ammo,#hp,#map,#hurt,#rotate,#prompt,.dd{pointer-events:none}
-#menu{inset:0;background:#0a1520dd;display:grid;place-content:center;gap:10px;text-align:center}
+#top,#feed,#cross,#ammo,#hp,#map,#hurt,#rotate,#prompt,.dd,#chatLog{pointer-events:none}
+/* menu: scrolls on short phone screens instead of cutting off the Start button */
+#menu{inset:0;background:#0a1520dd;display:grid;place-content:safe center;gap:10px;text-align:center;overflow:auto;padding:12px;box-sizing:border-box;touch-action:pan-y}
 input[type=text]{font:bold 14px system-ui;padding:9px;border:0;border-radius:8px;text-align:center}
 button,select{font:bold 14px system-ui;padding:10px;border:0;border-radius:8px;background:#f2a900;color:#111}
 select{padding:6px 8px;margin-left:6px}
@@ -26,7 +29,7 @@ select{padding:6px 8px;margin-left:6px}
 .dd::after{content:'';position:absolute;left:-14px;top:-130px;border:14px solid transparent;border-bottom:28px solid #e8201a;border-top:0}
 #rotate{left:50%;top:40px;transform:translateX(-50%);display:none;background:#000b;padding:6px 12px;border-radius:14px;white-space:nowrap;font-size:12px}
 #stick{left:24px;bottom:24px;width:120px;height:120px;border-radius:50%;background:#fff3;touch-action:none}
-.t{width:56px;height:56px;padding:0;border-radius:50%;background:#0007;color:#fff;border:2px solid #fff8;font-size:12px;touch-action:none}
+.t,.tb{width:56px;height:56px;padding:0;border-radius:50%;background:#0007;color:#fff;border:2px solid #fff8;font-size:12px;touch-action:none}
 #bFire{right:24px;bottom:40px;width:84px;height:84px;font-size:15px;background:#c0392baa}
 #bJump{right:34px;bottom:140px}
 #bAds{right:120px;bottom:100px}
@@ -36,10 +39,32 @@ select{padding:6px 8px;margin-left:6px}
 #bUse{right:34px;bottom:210px;background:#f2a900bb;color:#111}
 #bNade{right:120px;bottom:170px}
 #bHeal{right:190px;bottom:170px}
+
+/* voice + chat */
+.tb{font-size:24px;pointer-events:auto;-webkit-tap-highlight-color:transparent}
+#bMic{left:max(24px,env(safe-area-inset-left));bottom:160px}
+#bChat{left:calc(max(24px,env(safe-area-inset-left)) + 68px);bottom:160px}
+@media(pointer:fine){#bMic,#bChat{bottom:24px;width:44px;height:44px;font-size:18px}#bChat{left:calc(max(24px,env(safe-area-inset-left)) + 54px)}}
+#bMic[data-s=off]{opacity:.75}
+#bMic[data-s=idle]{background:#0b4a22cc;border-color:#7dffa8aa}
+#bMic[data-s=ptt]{background:#1c4f9acc}
+#bMic[data-s=muted]{background:#b02a2acc}
+#bMic[data-s=live]{background:#1fbf55;border-color:#fff;box-shadow:0 0 14px #3dff8a}
+#chatLog{left:max(12px,env(safe-area-inset-left));top:44px;width:min(46vw,380px);font-size:13px}
+#chatLog div{background:#0006;padding:2px 8px;margin-bottom:2px;border-radius:6px;word-break:break-word}
+#chatLog .sys{color:#ffd76a}#chatLog .dead{opacity:.7}
+#chatBox{left:50%;top:max(8px,env(safe-area-inset-top));transform:translateX(-50%);width:min(94vw,560px);box-sizing:border-box;background:#000d;border-radius:12px;padding:8px;display:grid;gap:8px}
+#quick{display:flex;flex-wrap:wrap;gap:6px}
+#quick button{flex:1 1 30%;min-height:44px;padding:6px;font-size:13px}
+#chatRow{display:flex;gap:6px}
+#chatRow input{flex:1;min-width:0;text-align:left;font-size:16px}
+#chatRow button{min-height:40px}
 @media(pointer:coarse){
   #ammo{left:12px;top:8px;bottom:auto;transform:none}
   #map:not(.big){width:120px;height:120px}
   #feed{top:140px}
+  #menu small{display:none}
+  #menu button,#menu select,#menu input[type=text]{min-height:44px}
 }
 @media(orientation:portrait) and (pointer:coarse){#rotate{display:block}}
 </style>
@@ -48,6 +73,13 @@ select{padding:6px 8px;margin-left:6px}
 <div id="top" class="f"></div><canvas id="map" class="f" width="200" height="200"></canvas><div id="feed" class="f"></div>
 <div id="cross" class="f">+</div><div id="ammo" class="f"></div><div id="prompt" class="f" hidden></div><div id="hp" class="f"><i></i></div>
 <div id="hurt" class="f"></div><div id="rotate" class="f">Rotate your phone sideways for the best view</div>
+<div id="chatLog" class="f"></div>
+<button id="bMic" class="tb f" data-s="off" aria-label="Voice chat">🔇</button>
+<button id="bChat" class="tb f" aria-label="Chat">💬</button>
+<div id="chatBox" class="f" hidden>
+  <div id="quick"></div>
+  <div id="chatRow"><input id="chatIn" type="text" maxlength="80" placeholder="Type a message…" enterkeyhint="send" autocomplete="off"><button id="chatSend">Send</button><button id="chatX">✕</button></div>
+</div>
 <div id="touch" hidden>
   <div id="stick" class="f"></div>
   <button id="bFire" class="t f" data-k="fire">Fire</button>
@@ -66,9 +98,10 @@ select{padding:6px 8px;margin-left:6px}
   <label><input id="fill" type="checkbox" checked> Fill empty slots with bots</label>
   <label><input id="usetouch" type="checkbox"> Touch controls</label>
   <label><input id="sound" type="checkbox" checked> Sound</label>
+  <label>Voice chat <select id="voiceSel"><option value="off">Off</option><option value="open">Open mic</option><option value="ptt">Push to talk</option></select></label>
   <label>Graphics <select id="quality"><option value="low">Low (fastest)</option><option value="medium">Medium</option><option value="high">High (best looking)</option></select></label>
   <button id="start">Start now</button><button id="resume">Close menu</button>
-  <small>WASD move · Shift sprint · Space jump · C crouch · Z prone<br>Left click fire · Right click aim · R reload · 1/2 swap gun · M map<br>F / E use (pick up loot, enter / exit car) · G grenade · H medkit<br>Car: W/S gas &amp; reverse · A/D steer · Space brake</small>
+  <small>WASD move · Shift sprint · Space jump · C crouch · Z prone<br>Left click fire · Right click aim · R reload · 1/2 swap gun · M map<br>F / E use (pick up loot, enter / exit car) · G grenade · H medkit<br>Enter chat · V talk (hold in push-to-talk, mute/unmute in open mic)<br>Car: W/S gas &amp; reverse · A/D steer · Space brake</small>
 </div>
 <script type="module" src="./main.ts"></script>
 <script>if("serviceWorker"in navigator)addEventListener("load",()=>navigator.serviceWorker.register("/sw.js").catch(()=>{}))</script>
