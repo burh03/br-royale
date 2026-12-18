@@ -11,6 +11,7 @@ body{margin:0;overflow:hidden;font:bold 14px system-ui;color:#fff;user-select:no
 canvas{display:block}.f{position:fixed}[hidden]{display:none!important}
 #top,#feed,#cross,#ammo,#hp,#map,#hurt,#rotate{pointer-events:none}
 #menu{inset:0;background:#0a1520dd;display:grid;place-content:center;gap:10px;text-align:center}
+input[type=text]{font:bold 14px system-ui;padding:9px;border:0;border-radius:8px;text-align:center}
 button,select{font:bold 14px system-ui;padding:10px;border:0;border-radius:8px;background:#f2a900;color:#111}
 select{padding:6px 8px;margin-left:6px}
 #hp{left:50%;bottom:12px;transform:translateX(-50%);width:240px;height:14px;background:#0008}#hp i{display:block;height:100%;background:#eee}
@@ -52,8 +53,10 @@ select{padding:6px 8px;margin-left:6px}
 </div>
 <div id="menu" class="f">
   <h2 id="title">Battle Royale</h2><div id="info">Connecting…</div>
+  <input id="name" type="text" maxlength="12" placeholder="Your name" autocomplete="off">
   <label><input id="fill" type="checkbox" checked> Fill empty slots with bots</label>
   <label><input id="usetouch" type="checkbox"> Touch controls</label>
+  <label><input id="sound" type="checkbox" checked> Sound</label>
   <label>Graphics <select id="quality"><option value="low">Low (fastest)</option><option value="medium">Medium</option><option value="high">High (best looking)</option></select></label>
   <button id="start">Start now</button><button id="resume">Close menu</button>
   <small>WASD move · Shift sprint · Space jump · C crouch · Z prone<br>Left click fire · Right click aim · R reload · 1 swap · M map</small>
