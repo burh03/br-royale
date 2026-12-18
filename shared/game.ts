@@ -136,3 +136,25 @@ export const EYE = [1.6, 1.05, 0.35];
 export const solidAt = (x: number, y: number, z: number) =>
   y < heightAt(x, z) || at(wg, x, z).some(w => Math.abs(x - w.x) < w.w / 2 && Math.abs(z - w.z) < w.d / 2 && y > w.y && y < w.y + w.h) ||
   at(cg, x, z).some(c => Math.hypot(x - c.x, z - c.z) < c.r && y < heightAt(c.x, c.z) + (c.rock ? c.r * 0.9 : 4));
+
+/** Where a bullet hit: kind (0 ground · 1 wall · 2 tree · 3 rock), point on the surface and its outward normal. Used for bullet marks. */
+export function surfaceAt(x: number, y: number, z: number) {
+  for (const w of at(wg, x, z)) {
+    if (Math.abs(x - w.x) < w.w / 2 && Math.abs(z - w.z) < w.d / 2 && y > w.y && y < w.y + w.h) {
+      const cy = w.y + w.h / 2, ex = Math.abs(x - w.x) / (w.w / 2), ez = Math.abs(z - w.z) / (w.d / 2), ey = Math.abs(y - cy) / (w.h / 2);
+      if (ey > ex && ey > ez) { const s = y > cy ? 1 : -1; return { k: 1, x, y: cy + s * w.h / 2, z, nx: 0, ny: s, nz: 0 }; }
+      if (ez >= ex) { const s = z > w.z ? 1 : -1; return { k: 1, x, y, z: w.z + s * w.d / 2, nx: 0, ny: 0, nz: s }; }
+      const s = x > w.x ? 1 : -1; return { k: 1, x: w.x + s * w.w / 2, y, z, nx: s, ny: 0, nz: 0 };
+    }
+  }
+  for (const c of at(cg, x, z)) {
+    const g = heightAt(c.x, c.z), dx = x - c.x, dz = z - c.z, d = Math.hypot(dx, dz);
+    if (d < c.r && y < g + (c.rock ? c.r * 0.9 : 4)) {
+      if (!c.rock) { const nx = d > 0.01 ? dx / d : 1, nz = d > 0.01 ? dz / d : 0; return { k: 2, x: c.x + nx * 0.3, y, z: c.z + nz * 0.3, nx, ny: 0, nz }; }
+      const cy = g + c.r * 0.3, l = Math.hypot(dx, y - cy, dz) || 1, nx = dx / l, ny = (y - cy) / l, nz = dz / l;
+      return { k: 3, x: c.x + nx * c.r * 1.15, y: cy + ny * c.r * 0.72, z: c.z + nz * c.r * 1.15, nx, ny, nz };
+    }
+  }
+  const h = heightAt(x, z), gx = (heightAt(x + 1, z) - heightAt(x - 1, z)) / 2, gz = (heightAt(x, z + 1) - heightAt(x, z - 1)) / 2, l = Math.hypot(gx, 1, gz);
+  return { k: 0, x, y: h + 0.06, z, nx: -gx / l, ny: 1 / l, nz: -gz / l };
+}
