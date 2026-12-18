@@ -40,6 +40,106 @@ if (cfg.shadow) {
 }
 scene.add(new THREE.HemisphereLight(0xcfe8ff, 0x55663a, 1.3), sun, sun.target);
 
+
+// ---------- player name (saved on this device) ----------
+const nameBox = $<HTMLInputElement>('#name');
+try { nameBox.value = localStorage.getItem('name') || ''; } catch {}
+const cleanName = () => nameBox.value.replace(/[^\p{L}\p{N} _.-]/gu, '').trim().slice(0, 12) || 'Player';
+
+// ---------- sound (all generated in the browser, no audio files) ----------
+let actx: AudioContext | null = null, master: GainNode, noiseBuf: AudioBuffer, lastHurt = 0, soundOn = true;
+const soundBox = $<HTMLInputElement>('#sound');
+try { soundOn = localStorage.getItem('sound') !== 'off'; } catch {}
+soundBox.checked = soundOn;
+soundBox.onchange = () => {
+  soundOn = soundBox.checked;
+  try { localStorage.setItem('sound', soundOn ? 'on' : 'off'); } catch {}
+  if (master) master.gain.value = soundOn ? 0.7 : 0;
+};
+function initAudio() {
+  if (actx) { if (actx.state === 'suspended') actx.resume(); return; }
+  const AC = window.AudioContext || (window as any).webkitAudioContext;
+  if (!AC) return;
+  const c = (actx = new AC());
+  master = c.createGain(); master.gain.value = soundOn ? 0.7 : 0;
+  const comp = c.createDynamicsCompressor(); master.connect(comp); comp.connect(c.destination);
+  noiseBuf = c.createBuffer(1, c.sampleRate * 2, c.sampleRate);
+  const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  const w = c.createBufferSource(); w.buffer = noiseBuf; w.loop = true; // wind
+  const wf = c.createBiquadFilter(); wf.type = 'bandpass'; wf.frequency.value = 450; wf.Q.value = 0.4;
+  const wg = c.createGain(); wg.gain.value = 0.06;
+  const lfo = c.createOscillator(), lg = c.createGain(); lfo.frequency.value = 0.13; lg.gain.value = 0.035; lfo.connect(lg); lg.connect(wg.gain);
+  w.connect(wf); wf.connect(wg); wg.connect(master); w.start(); lfo.start();
+}
+['pointerdown', 'keydown', 'touchend'].forEach(e => addEventListener(e, initAudio));
+function out(vol: number, pan = 0, lp = 0): AudioNode {
+  const c = actx!, head = c.createGain(); head.gain.value = vol; let tail: AudioNode = head;
+  if (lp) { const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = lp; tail.connect(f); tail = f; }
+  if (pan && c.createStereoPanner) { const p = c.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan)); tail.connect(p); tail = p; }
+  tail.connect(master); return head;
+}
+function burst(dest: AudioNode, t: number, dur: number, type: BiquadFilterType, freq: number, q: number, vol: number) {
+  const c = actx!, s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+  s.buffer = noiseBuf; f.type = type; f.frequency.value = freq; f.Q.value = q;
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  s.connect(f); f.connect(g); g.connect(dest); s.start(t, Math.random() * 1.4, dur + 0.02);
+}
+function tone(dest: AudioNode, t: number, dur: number, f0: number, f1: number, vol: number, type: OscillatorType = 'sine') {
+  const c = actx!, o = c.createOscillator(), g = c.createGain(); o.type = type;
+  o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(Math.max(1, f1), t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g); g.connect(dest); o.start(t); o.stop(t + dur + 0.02);
+}
+const _v = new THREE.Vector3(), _f = new THREE.Vector3();
+function spatial(x: number, y: number, z: number) { // distance and left/right position relative to the camera
+  _v.set(x, y, z).sub(camera.position); const d = _v.length(); camera.getWorldDirection(_f);
+  const rx = -_f.z, rz = _f.x, rl = Math.hypot(rx, rz) || 1, hl = Math.hypot(_v.x, _v.z) || 1;
+  return { d, pan: d < 2 ? 0 : (_v.x * rx + _v.z * rz) / (rl * hl) };
+}
+const near = (d: number) => 1 / (1 + Math.pow(d / 22, 1.4));
+const sfx = {
+  ready: () => !!actx && soundOn,
+  shot(w: string, x: number, y: number, z: number, mine: boolean) {
+    if (!sfx.ready()) return;
+    const { d, pan } = mine ? { d: 0, pan: 0 } : spatial(x, y, z), vol = mine ? 0.9 : near(d);
+    if (vol < 0.02) return;
+    const o = out(vol, pan, mine ? 0 : 9000 / (1 + d / 30)), t = actx!.currentTime;
+    if (w === 'kar98k') { burst(o, t, 0.2, 'bandpass', 1800, 0.6, 1.3); burst(o, t, 0.55, 'lowpass', 500, 0.7, 1.1); tone(o, t, 0.3, 95, 28, 1.4); burst(o, t + 0.12, 0.5, 'lowpass', 380, 0.7, 0.35); }
+    else { burst(o, t, 0.09, 'bandpass', 2600, 0.7, 1); burst(o, t, 0.2, 'lowpass', 900, 0.7, 0.8); tone(o, t, 0.12, 150, 45, 0.9); }
+  },
+  step(vol: number, pan = 0, d = 0) {
+    if (!sfx.ready()) return;
+    const v = vol * near(d); if (v < 0.02) return;
+    const o = out(v, pan, 1200), t = actx!.currentTime;
+    burst(o, t, 0.09, 'lowpass', 380, 0.8, 0.7); tone(o, t, 0.07, 95, 50, 0.35);
+  },
+  reload(done: boolean) {
+    if (!sfx.ready()) return;
+    const o = out(0.5), t = actx!.currentTime;
+    if (!done) { burst(o, t, 0.05, 'highpass', 1800, 1, 0.8); burst(o, t + 0.35, 0.06, 'bandpass', 1200, 2, 0.9); }
+    else { burst(o, t, 0.06, 'bandpass', 900, 2, 1); burst(o, t + 0.09, 0.05, 'highpass', 2500, 1, 0.8); }
+  },
+  hitmarker() { if (!sfx.ready()) return; const o = out(0.35), t = actx!.currentTime; tone(o, t, 0.07, 1900, 1300, 0.8, 'square'); },
+  hurt() {
+    if (!sfx.ready() || actx!.currentTime - lastHurt < 0.25) return; lastHurt = actx!.currentTime;
+    const o = out(0.8), t = actx!.currentTime; tone(o, t, 0.22, 140, 55, 1); burst(o, t, 0.15, 'lowpass', 700, 0.7, 0.7);
+  },
+  zone() { if (!sfx.ready()) return; const o = out(0.22), t = actx!.currentTime; tone(o, t, 0.12, 880, 880, 0.6, 'triangle'); tone(o, t + 0.17, 0.12, 880, 880, 0.6, 'triangle'); },
+  whiz(pan: number) {
+    if (!sfx.ready()) return;
+    const c = actx!, t = c.currentTime, s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(), o = out(0.6, pan);
+    s.buffer = noiseBuf; f.type = 'bandpass'; f.Q.value = 4; f.frequency.setValueAtTime(4200, t); f.frequency.exponentialRampToValueAtTime(1400, t + 0.16);
+    g.gain.setValueAtTime(0.9, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+    s.connect(f); f.connect(g); g.connect(o); s.start(t, Math.random() * 1.4, 0.2);
+  },
+  result(win: boolean) {
+    if (!sfx.ready()) return;
+    const o = out(0.5), t = actx!.currentTime;
+    if (win) [523, 659, 784, 1047].forEach((f, i) => tone(o, t + i * 0.14, 0.4, f, f, 0.5, 'triangle'));
+    else { tone(o, t, 0.9, 330, 110, 0.6, 'sawtooth'); }
+  },
+};
+
 // ---------- helpers ----------
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 const shadows = cfg.shadow > 0;
@@ -253,6 +353,13 @@ const G = {
 const flashMat = new THREE.MeshBasicMaterial({ color: 0xffc34d, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
 const UNIFORMS = [0x4b5d3a, 0x6b5a3a, 0x3d4a5c, 0x5a4a3a, 0x4a5a4a, 0x6a4a4a];
 const uniformFor = (id: string) => { let h = 0; for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return UNIFORMS[h % UNIFORMS.length]; };
+function setLabel(sp: THREE.Sprite, text: string) {
+  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64;
+  const c = cv.getContext('2d')!; c.font = 'bold 30px system-ui'; c.textAlign = 'center';
+  c.fillStyle = 'rgba(0,0,0,0.45)'; c.fillRect(0, 8, 256, 48); c.fillStyle = '#fff'; c.fillText(text, 128, 43);
+  const mt = sp.material as THREE.SpriteMaterial, old = mt.map, t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
+  mt.map = t; mt.needsUpdate = true; old?.dispose();
+}
 function soldier(uniform: number) {
   const g = new THREE.Group(), b = new THREE.Group(); g.add(b);
   const part = (geo: THREE.BufferGeometry, material: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = b) => {
@@ -265,7 +372,9 @@ function soldier(uniform: number) {
   for (const [sx, ry] of [[-0.31, 0.2], [0.31, -0.45]]) { const a = part(G.arm, mat(uniform), sx, 1.42, 0); a.rotation.order = 'YXZ'; a.rotation.set(-1.3, ry, 0); }
   part(G.rifle, black, -0.12, 1.2, 0.4); part(G.mag, black, -0.12, 1.08, 0.35); part(G.scope, black, -0.12, 1.28, 0.38); part(G.stock, black, -0.12, 1.18, -0.1);
   const flash = part(G.flash, flashMat, -0.12, 1.2, 0.83); flash.visible = false; flash.castShadow = false;
-  Object.assign(g.userData, { body: b, legs, flash, flashT: 0, phase: 0, last: new THREE.Vector3(), deadT: undefined });
+  const lab = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthWrite: false, fog: false, toneMapped: false }));
+  lab.scale.set(1.8, 0.45, 1); lab.position.y = 2.15; g.add(lab);
+  Object.assign(g.userData, { body: b, legs, flash, flashT: 0, phase: 0, last: new THREE.Vector3(), deadT: undefined, label: lab, labelText: '', stepAcc: 0 });
   scene.add(g); return g;
 }
 const meshes = new Map<string, THREE.Group>();
@@ -284,9 +393,9 @@ function feed(text: string) {
 async function connect() {
   const prod = (import.meta as any).env?.PROD;
   const url = prod ? `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}` : `ws://${location.hostname}:2567`;
-  room = await new Client(url).joinOrCreate('battle', { name: 'You' });
+  room = await new Client(url).joinOrCreate('battle', { name: cleanName() });
   room.onMessage('kill', feed);
-  room.onMessage('hit', () => { $('#cross').style.color = 'red'; setTimeout(() => ($('#cross').style.color = ''), 120); });
+  room.onMessage('hit', () => { $('#cross').style.color = 'red'; setTimeout(() => ($('#cross').style.color = ''), 120); sfx.hitmarker(); });
   room.onMessage('shot', b => {
     const m = new THREE.Mesh(tracerGeo, tracerMat);
     m.position.set(b.x, b.y, b.z);
@@ -294,12 +403,21 @@ async function connect() {
     tracers.push({ m, v, life: 0.5 });
     const g = meshes.get(b.owner);
     if (g) { g.userData.flash.visible = true; g.userData.flashT = 0.06; }
+    const mine = b.owner === room.sessionId;
+    sfx.shot(b.w, b.x, b.y, b.z, mine);
+    if (!mine) { // bullet whizzing past you
+      const vv = v.lengthSq(), w = camera.position.clone().sub(_v.set(b.x, b.y, b.z)), t = w.dot(v) / vv;
+      if (t > 0 && t < 1.5) {
+        const cp = new THREE.Vector3(b.x, b.y, b.z).addScaledVector(v, t);
+        if (cp.distanceTo(camera.position) < 4) { const pan = spatial(cp.x, cp.y, cp.z).pan; setTimeout(() => sfx.whiz(pan), t * 1000); }
+      }
+    }
   });
   room.onMessage('stats', s => {
     const won = (room.state as any).players.get(room.sessionId)?.alive;
     $('#title').textContent = won ? 'Winner Winner Chicken Dinner!' : 'Eliminated';
     $('#info').textContent = `Kills ${s.kills} · Damage ${s.damage} · Survived ${s.time}s`;
-    $('#start').textContent = 'Play again'; $('#menu').hidden = false; document.exitPointerLock?.();
+    $('#start').textContent = 'Play again'; $('#menu').hidden = false; document.exitPointerLock?.(); sfx.result(!!won);
   });
   room.onStateChange((s: any) => { // reconcile: take the server position, then replay unconfirmed inputs
     const p = s.players.get(room.sessionId);
@@ -308,6 +426,7 @@ async function connect() {
     pending = pending.filter(i => i.seq > p.seq);
     pending.forEach(i => step(me, i));
   });
+  nameBox.onchange = () => { const n = cleanName(); nameBox.value = n; try { localStorage.setItem('name', n); } catch {} room?.send('name', n); };
   $<HTMLInputElement>('#fill').onchange = e => room.send('fill', (e.target as HTMLInputElement).checked);
 }
 connect().catch(() => ($('#info').textContent = 'Cannot reach the game server. Is it running?'));
@@ -317,7 +436,7 @@ const touchBox = $<HTMLInputElement>('#usetouch');
 touchBox.checked = matchMedia('(pointer: coarse)').matches;
 $('#touch').hidden = !touchBox.checked;
 touchBox.onchange = () => ($('#touch').hidden = !touchBox.checked);
-const play = () => { $('#menu').hidden = true; if (!touchBox.checked) renderer.domElement.requestPointerLock?.(); };
+const play = () => { (document.activeElement as HTMLElement)?.blur?.(); $('#menu').hidden = true; if (!touchBox.checked) renderer.domElement.requestPointerLock?.(); };
 $('#resume').onclick = play;
 $('#start').onclick = () => {
   if ($('#start').textContent === 'Play again') return location.reload();
@@ -331,6 +450,7 @@ const press = (k: string) => {
   if (k === 'prone') stance = stance === 2 ? 0 : 2;
 };
 addEventListener('keydown', e => {
+  if (e.target instanceof HTMLInputElement && e.target.type === 'text') return; // typing the name
   keys[e.code] = true;
   if (e.repeat) return;
   const action = ({ KeyR: 'reload', Digit1: 'swap', Digit2: 'swap', KeyC: 'crouch', KeyZ: 'prone' } as any)[e.code];
@@ -397,7 +517,7 @@ function hud(s: any, p: any) {
 
 const clock = new THREE.Clock();
 const hurt = $('#hurt');
-let sendT = 0, lastHp = 100, time = 0;
+let sendT = 0, lastHp = 100, time = 0, lastReload = false, zoneT = 0, stepAcc = 0;
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05), s = room?.state as any;
   time += dt;
@@ -411,7 +531,15 @@ renderer.setAnimationLoop(() => {
         sprint: !!keys.ShiftLeft || stick.y < -0.95,
       };
       step(me, input); pending.push(input); room.send('input', input);
+      const moving = Math.hypot(input.mx, input.mz) > 0.1 && me.y <= heightAt(me.x, me.z) + 0.1;
+      if (moving) { // my own footsteps
+        const sp = stance === 2 ? 1.2 : stance === 1 ? 2.5 : input.sprint ? 7.5 : 4.5;
+        stepAcc += sp * dt;
+        if (stepAcc > 2.2) { stepAcc = 0; sfx.step(stance ? 0.25 : input.sprint ? 0.7 : 0.5); }
+      }
+      if (Math.hypot(me.x - s.zx, me.z - s.zz) > s.zr && (zoneT -= dt) <= 0) { zoneT = 1.3; sfx.zone(); } // outside the blue zone
     }
+    if (p.reloading !== lastReload) { lastReload = p.reloading; if (p.alive) sfx.reload(!p.reloading); }
     let view: any = me, vYaw = yaw;
     if (!p.alive) { // spectate someone who is still alive
       ads = false;
@@ -439,6 +567,14 @@ renderer.setAnimationLoop(() => {
       b.rotation.x = lying ? (o.alive ? Math.PI / 2 : -Math.PI / 2) : 0;
       b.position.y = lying ? 0.18 : 0; b.scale.y = st === 1 && o.alive ? 0.75 : 1;
       if (u.flashT > 0 && (u.flashT -= dt) <= 0) u.flash.visible = false;
+      // name tag above other players
+      if (!mine && u.labelText !== o.name) { setLabel(u.label, o.name); u.labelText = o.name; }
+      u.label.visible = !mine && o.alive && g.position.distanceTo(camera.position) < 90;
+      // other players' footsteps, positional
+      if (!mine && o.alive && speed > 1.5) {
+        u.stepAcc += speed * dt;
+        if (u.stepAcc > 2.2) { u.stepAcc = 0; const sp = spatial(g.position.x, g.position.y, g.position.z); sfx.step(0.6, sp.pan, sp.d); }
+      }
     });
     meshes.forEach((g, id) => { if (!s.players.has(id)) { scene.remove(g); meshes.delete(id); } });
 
@@ -464,7 +600,7 @@ renderer.setAnimationLoop(() => {
     white.position.set(s.nx, heightAt(s.nx, s.nz), s.nz); white.scale.set(s.nr, 1, s.nr);
     sun.position.set(view.x + 60, 100, view.z + 30); sun.target.position.set(view.x, 0, view.z);
     for (const r of roofs) r.g.visible = !(Math.abs(view.x - r.x) < 6.2 && Math.abs(view.z - r.z) < 5.2 && view.y < heightAt(r.x, r.z) + 4); // lift the roof when you are inside
-    if (p.hp < lastHp - 0.5) { hurt.style.opacity = '1'; setTimeout(() => (hurt.style.opacity = '0'), 140); }
+    if (p.hp < lastHp - 0.5) { hurt.style.opacity = '1'; setTimeout(() => (hurt.style.opacity = '0'), 140); sfx.hurt(); }
     lastHp = p.hp;
     hud(s, p);
   }
