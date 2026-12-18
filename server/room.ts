@@ -38,6 +38,7 @@ export class BattleRoom extends Room<State> {
       const len = Math.hypot(m?.x, m?.y, m?.z);
       if (len > 0.5 && len < 1.5) this.fire(c.sessionId, m.x / len, m.y / len, m.z / len);
     });
+    this.onMessage('name', (c, n: string) => { const p = this.state.players.get(c.sessionId); if (p && typeof n === 'string') p.name = n.trim().slice(0, 12) || 'Player'; });
     this.onMessage('reload', c => this.reload(c.sessionId));
     this.onMessage('swap', c => {
       const p = this.state.players.get(c.sessionId), d = this.data.get(c.sessionId);
