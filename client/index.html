@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Battle Royale</title>
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#0a1520">
+<style>
+body{margin:0;overflow:hidden;font:bold 14px system-ui;color:#fff;user-select:none;touch-action:none;text-shadow:0 1px 3px #000}
+canvas{display:block}.f{position:fixed}[hidden]{display:none!important}
+#menu{inset:0;background:#0a1520dd;display:grid;place-content:center;gap:10px;text-align:center}
+button{font:bold 14px system-ui;padding:10px;border:0;border-radius:8px;background:#f2a900;color:#111}
+#hp{left:50%;bottom:12px;transform:translateX(-50%);width:240px;height:14px;background:#0008}#hp i{display:block;height:100%;background:#eee}
+#ammo{left:50%;bottom:32px;transform:translateX(-50%);white-space:nowrap}
+#top{left:50%;top:6px;transform:translateX(-50%);text-align:center;white-space:nowrap}
+#feed{right:10px;top:190px;text-align:right;font-size:12px}
+#map{right:10px;top:10px;border:2px solid #fff8;background:#246}@media(max-height:500px){#map:not(.big){width:110px;height:110px}#feed{top:130px!important}}#map.big{width:min(80vw,80vh);height:min(80vw,80vh);right:10vw;top:10vh}
+#cross{left:50%;top:50%;transform:translate(-50%,-50%);font-size:24px}
+#stick{left:24px;bottom:24px;width:120px;height:120px;border-radius:50%;background:#fff3;touch-action:none}
+.t{width:62px;height:62px;border-radius:50%;background:#0007;color:#fff;border:2px solid #fff8;touch-action:none}
+</style>
+</head>
+<body>
+<div id="top" class="f"></div><canvas id="map" class="f" width="200" height="200"></canvas><div id="feed" class="f"></div>
+<div id="cross" class="f">+</div><div id="ammo" class="f"></div><div id="hp" class="f"><i></i></div>
+<div id="touch" hidden>
+  <div id="stick" class="f"></div>
+  <button class="t f" data-k="fire" style="right:20px;bottom:90px">Fire</button>
+  <button class="t f" data-k="ads" style="right:90px;bottom:150px">ADS</button>
+  <button class="t f" data-k="jump" style="right:20px;bottom:18px">Jump</button>
+  <button class="t f" data-k="crouch" style="right:90px;bottom:18px">Crouch</button>
+  <button class="t f" data-k="reload" style="right:160px;bottom:18px">Reload</button>
+  <button class="t f" data-k="swap" style="right:160px;bottom:90px">Swap</button>
+</div>
+<div id="menu" class="f">
+  <h2 id="title">Battle Royale</h2><div id="info">Connecting…</div>
+  <label><input id="fill" type="checkbox" checked> Fill empty slots with bots</label>
+  <label><input id="usetouch" type="checkbox"> Touch controls</label>
+  <button id="start">Start now</button><button id="resume">Close menu</button>
+  <small>WASD move · Shift sprint · Space jump · C crouch · Z prone<br>Left click fire · Right click aim · R reload · 1 swap · M map</small>
+</div>
+<script type="module" src="./main.ts"></script>
+<script>if("serviceWorker"in navigator)addEventListener("load",()=>navigator.serviceWorker.register("/sw.js").catch(()=>{}))</script>
+</body>
+</html>
