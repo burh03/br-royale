@@ -1,16 +1,38 @@
 // Code shared by client and server: map, weapons, vehicles, movement.
 export const HALF = 400, SLOTS = 24;
 
+// fov = zoom when aiming with the iron sight / red dot (1x).
+// scope = magnification the gun already has built in (1 = none). maxScope = biggest scope item it can carry.
 export const WEAPONS = {
-  pistol: { name: 'P92',    dmg: 24, rate: 0.17,  mag: 15, reload: 1.5, speed: 300, spread: 0.012, head: 2.0, auto: false, pellets: 1, range: 60,  recoil: 0.012, fov: 55, tier: 0, color: 0x9a9a9a },
-  shotgun:{ name: 'S12K',   dmg: 13, rate: 0.8,   mag: 5,  reload: 3.0, speed: 260, spread: 0.05,  head: 1.5, auto: false, pellets: 8, range: 35,  recoil: 0.03,  fov: 50, tier: 1, color: 0xe08a2c },
-  smg:    { name: 'UMP45',  dmg: 17, rate: 0.075, mag: 30, reload: 2.0, speed: 300, spread: 0.02,  head: 1.8, auto: true,  pellets: 1, range: 90,  recoil: 0.005, fov: 50, tier: 1, color: 0x3fa7e0 },
-  akm:    { name: 'AKM',    dmg: 30, rate: 0.11,  mag: 30, reload: 2.6, speed: 330, spread: 0.014, head: 2.1, auto: true,  pellets: 1, range: 180, recoil: 0.009, fov: 45, tier: 2, color: 0xc0503a },
-  m416:   { name: 'M416',   dmg: 22, rate: 0.09,  mag: 30, reload: 2.2, speed: 320, spread: 0.01,  head: 2.3, auto: true,  pellets: 1, range: 200, recoil: 0.004, fov: 45, tier: 3, color: 0x5bd15b },
-  dmr:    { name: 'Mini14', dmg: 48, rate: 0.33,  mag: 10, reload: 2.8, speed: 420, spread: 0.003, head: 2.3, auto: false, pellets: 1, range: 350, recoil: 0.012, fov: 30, tier: 3, color: 0xa862e0 },
-  kar98k: { name: 'Kar98k', dmg: 79, rate: 1.6,   mag: 5,  reload: 3.0, speed: 420, spread: 0.002, head: 2.5, auto: false, pellets: 1, range: 600, recoil: 0.02,  fov: 22, tier: 4, color: 0xf2c84b },
+  pistol: { name: 'P92',    dmg: 24, rate: 0.17,  mag: 15, reload: 1.5, speed: 300, spread: 0.012, head: 2.0, auto: false, pellets: 1, range: 60,  recoil: 0.012, fov: 55, scope: 1, maxScope: 1,  tier: 0, color: 0x9a9a9a },
+  shotgun:{ name: 'S12K',   dmg: 13, rate: 0.8,   mag: 5,  reload: 3.0, speed: 260, spread: 0.05,  head: 1.5, auto: false, pellets: 8, range: 35,  recoil: 0.03,  fov: 50, scope: 1, maxScope: 2,  tier: 1, color: 0xe08a2c },
+  smg:    { name: 'UMP45',  dmg: 17, rate: 0.075, mag: 30, reload: 2.0, speed: 300, spread: 0.02,  head: 1.8, auto: true,  pellets: 1, range: 90,  recoil: 0.005, fov: 50, scope: 1, maxScope: 4,  tier: 1, color: 0x3fa7e0 },
+  akm:    { name: 'AKM',    dmg: 30, rate: 0.11,  mag: 30, reload: 2.6, speed: 330, spread: 0.014, head: 2.1, auto: true,  pellets: 1, range: 180, recoil: 0.009, fov: 45, scope: 1, maxScope: 6,  tier: 2, color: 0xc0503a },
+  m416:   { name: 'M416',   dmg: 22, rate: 0.09,  mag: 30, reload: 2.2, speed: 320, spread: 0.01,  head: 2.3, auto: true,  pellets: 1, range: 200, recoil: 0.004, fov: 45, scope: 1, maxScope: 8,  tier: 3, color: 0x5bd15b },
+  dmr:    { name: 'Mini14', dmg: 48, rate: 0.33,  mag: 10, reload: 2.8, speed: 420, spread: 0.003, head: 2.3, auto: false, pellets: 1, range: 350, recoil: 0.012, fov: 30, scope: 3, maxScope: 8,  tier: 3, color: 0xa862e0 },
+  kar98k: { name: 'Kar98k', dmg: 79, rate: 1.6,   mag: 5,  reload: 3.0, speed: 420, spread: 0.002, head: 2.5, auto: false, pellets: 1, range: 600, recoil: 0.02,  fov: 22, scope: 4, maxScope: 15, tier: 4, color: 0xf2c84b },
 };
 export type WeaponId = keyof typeof WEAPONS;
+
+// ---------- scopes: pick them up like loot, they stay with you (bit = flag stored in Player.scopes) ----------
+export const SCOPES = {
+  scope2:  { name: '2x Scope',  mag: 2,  bit: 1,  color: 0x6ec8ff },
+  scope3:  { name: '3x Scope',  mag: 3,  bit: 2,  color: 0x5fe0a8 },
+  scope4:  { name: '4x Scope',  mag: 4,  bit: 4,  color: 0xffd24a },
+  scope6:  { name: '6x Scope',  mag: 6,  bit: 8,  color: 0xff9a3c },
+  scope8:  { name: '8x Scope',  mag: 8,  bit: 16, color: 0xff5c5c },
+  scope15: { name: '15x Scope', mag: 15, bit: 32, color: 0xd070ff },
+};
+export type ScopeId = keyof typeof SCOPES;
+export const SCOPE_IDS = Object.keys(SCOPES) as ScopeId[];
+/** Vertical field of view (degrees) that gives `mag` times zoom compared with the normal 70 degree view. */
+export const fovFor = (mag: number) => (2 * Math.atan(Math.tan((35 * Math.PI) / 180) / mag) * 180) / Math.PI;
+/** Zoom levels this gun can use right now: its own built-in one, then every scope you own that is stronger and fits the gun. */
+export function scopeList(w: WeaponId, owned: number): number[] {
+  const W = WEAPONS[w], list = [W.scope];
+  for (const id of SCOPE_IDS) { const s = SCOPES[id]; if ((owned & s.bit) && s.mag > W.scope && s.mag <= W.maxScope) list.push(s.mag); }
+  return list;
+}
 
 export const VEHICLES = {
   jeep:  { name: 'Jeep',  hp: 450, max: 22, acc: 1.3, turn: 1.6, seats: 2 },
@@ -18,11 +40,15 @@ export const VEHICLES = {
 };
 export type VehicleKind = keyof typeof VEHICLES;
 
-export type LootKind = WeaponId | 'medkit' | 'armor' | 'helmet' | 'grenade';
+export type LootKind = WeaponId | ScopeId | 'medkit' | 'armor' | 'helmet' | 'grenade';
 export const LOOT_WEIGHTS: Record<LootKind, number> = {
   pistol: 8, shotgun: 12, smg: 16, akm: 12, m416: 11, dmr: 6, kar98k: 4, medkit: 14, armor: 8, helmet: 8, grenade: 10,
+  scope2: 6, scope3: 5, scope4: 4, scope6: 3, scope8: 2, scope15: 1, // about 1 in 7 loot spawns is a scope
 };
-export const LOOT_NAMES: Record<string, string> = { medkit: 'Medkit', armor: 'Body Armor', helmet: 'Helmet', grenade: 'Frag Grenade' };
+export const LOOT_NAMES: Record<string, string> = {
+  medkit: 'Medkit', armor: 'Body Armor', helmet: 'Helmet', grenade: 'Frag Grenade',
+  ...Object.fromEntries(SCOPE_IDS.map(id => [id, SCOPES[id].name])),
+};
 
 export const ZONE = [
   { wait: 60, shrink: 60, r: 230, dps: 1 }, { wait: 45, shrink: 45, r: 140, dps: 2 },
