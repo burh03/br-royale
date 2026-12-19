@@ -9,47 +9,84 @@
 <link rel="manifest" href="/manifest.json">
 <meta name="theme-color" content="#0a1520">
 <style>
-body{margin:0;overflow:hidden;font:bold 14px system-ui;color:#fff;user-select:none;-webkit-user-select:none;touch-action:none;text-shadow:0 1px 3px #000}
+/* --u is the size of one touch button. It follows the screen HEIGHT, so the controls shrink on short phone screens instead of piling up. */
+:root{--u:clamp(40px,13vh,62px);--tb:max(36px,calc(var(--u)*.85));--sl:env(safe-area-inset-left,0px);--sr:env(safe-area-inset-right,0px);--sb:env(safe-area-inset-bottom,0px);--st:env(safe-area-inset-top,0px)}
+body{margin:0;overflow:hidden;font:bold 14px system-ui;color:#fff;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:none;text-shadow:0 1px 3px #000}
 canvas{display:block}.f{position:fixed}[hidden]{display:none!important}
-#top,#feed,#cross,#ammo,#hp,#map,#hurt,#rotate,#prompt,.dd,#chatLog{pointer-events:none}
+#top,#feed,#cross,#ammo,#hp,#map,#hurt,#rotate,#prompt,.dd,#chatLog,#scope{pointer-events:none}
 /* menu: scrolls on short phone screens instead of cutting off the Start button */
 #menu{inset:0;background:#0a1520dd;display:grid;place-content:safe center;gap:10px;text-align:center;overflow:auto;padding:12px;box-sizing:border-box;touch-action:pan-y}
 input[type=text]{font:bold 14px system-ui;padding:9px;border:0;border-radius:8px;text-align:center}
 button,select{font:bold 14px system-ui;padding:10px;border:0;border-radius:8px;background:#f2a900;color:#111}
 select{padding:6px 8px;margin-left:6px}
+input[type=range]{vertical-align:middle;width:140px}
 #hp{left:50%;bottom:12px;transform:translateX(-50%);width:240px;height:14px;background:#0008}#hp i{display:block;height:100%;background:#eee}
 #ammo{left:50%;bottom:32px;transform:translateX(-50%);white-space:nowrap}
 #prompt{left:50%;bottom:62px;transform:translateX(-50%);background:#000a;padding:6px 12px;border-radius:10px;font-size:13px;white-space:nowrap}
 #top{left:50%;top:6px;transform:translateX(-50%);text-align:center;white-space:nowrap}
 #feed{right:10px;top:190px;text-align:right;font-size:12px}
-#map{right:10px;top:10px;border:2px solid #fff8;background:#246}@media(max-height:500px){#map:not(.big){width:110px;height:110px}#feed{top:130px!important}}#map.big{width:min(80vw,80vh);height:min(80vw,80vh);right:10vw;top:10vh}
+#map{right:10px;top:10px;border:2px solid #fff8;background:#246}#map.big{width:min(80vw,80vh);height:min(80vw,80vh);right:10vw;top:10vh}
 #cross{left:50%;top:50%;transform:translate(-50%,-50%);font-size:24px}
 #hurt{inset:0;background:radial-gradient(ellipse at center,#0000 45%,#e0000099 100%);opacity:0;transition:opacity .35s}
 .dd{left:50%;top:50%;width:0;height:0;opacity:1;transition:opacity 1s}
 .dd::after{content:'';position:absolute;left:-14px;top:-130px;border:14px solid transparent;border-bottom:28px solid #e8201a;border-top:0}
 #rotate{left:50%;top:40px;transform:translateX(-50%);display:none;background:#000b;padding:6px 12px;border-radius:14px;white-space:nowrap;font-size:12px}
-#stick{left:24px;bottom:24px;width:120px;height:120px;border-radius:50%;background:#fff3;touch-action:none}
-.t,.tb{width:56px;height:56px;padding:0;border-radius:50%;background:#0007;color:#fff;border:2px solid #fff8;font-size:12px;touch-action:none}
-#bFire{right:24px;bottom:40px;width:84px;height:84px;font-size:15px;background:#c0392baa}
-#bJump{right:34px;bottom:140px}
-#bAds{right:120px;bottom:100px}
-#bCrouch{right:120px;bottom:30px}
-#bReload{right:190px;bottom:30px}
-#bSwap{right:190px;bottom:100px}
-#bUse{right:34px;bottom:210px;background:#f2a900bb;color:#111}
-#bNade{right:120px;bottom:170px}
-#bHeal{right:190px;bottom:170px}
 
-/* voice + chat */
-.tb{font-size:24px;pointer-events:auto;-webkit-tap-highlight-color:transparent}
-#bMic{left:max(24px,env(safe-area-inset-left));bottom:160px}
-#bChat{left:calc(max(24px,env(safe-area-inset-left)) + 68px);bottom:160px}
-@media(pointer:fine){#bMic,#bChat{bottom:24px;width:44px;height:44px;font-size:18px}#bChat{left:calc(max(24px,env(safe-area-inset-left)) + 54px)}}
+/* ---------- scope view (drawn over the game while you aim) ---------- */
+#scope{inset:0;display:none}
+#scope.dot,#scope.mid,#scope.lens{display:block}
+#scope i{position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:#ff2a2a;box-shadow:0 0 10px 2px #f008}
+#scope.mid::before,#scope.mid::after,#scope.lens::before,#scope.lens::after{content:'';position:absolute;background:#000c}
+#scope.mid::before{left:calc(50% - 9vh);right:calc(50% - 9vh);top:50%;height:1px}
+#scope.mid::after{top:calc(50% - 9vh);bottom:calc(50% - 9vh);left:50%;width:1px}
+#scope.lens{background:radial-gradient(circle at 50% 50%,#0000 0,#0000 44vh,#000 44.6vh)}
+#scope.lens::before{left:calc(50% - 44vh);right:calc(50% - 44vh);top:50%;height:1px}
+#scope.lens::after{top:calc(50% - 44vh);bottom:calc(50% - 44vh);left:50%;width:1px}
+
+/* ---------- touch buttons ---------- */
+.t,.tb{padding:0;border-radius:50%;background:#0007;color:#fff;border:2px solid #fff8;touch-action:none;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;
+  display:flex;align-items:center;justify-content:center;text-align:center;line-height:1.05;white-space:pre-line}
+.t{width:var(--u);height:var(--u);font-size:max(9px,calc(var(--u)*.235))}
+.t.on{background:#fff5;transform:scale(.92)}
+.t.act{background:#f2a900cc;color:#111;border-color:#fff}
+/* right side: a grid around the Fire button. --c = column from the right edge, --r = row from the bottom (set on each button in the HTML) */
+.tr{right:calc(var(--sr) + var(--u)*(.3 + 1.1*var(--c)));bottom:calc(var(--sb) + var(--u)*(.3 + 1.1*var(--r)))}
+#bFire{width:calc(var(--u)*2.1);height:calc(var(--u)*2.1);font-size:calc(var(--u)*.4);background:#c0392bcc}
+#bFire.on{background:#ff5a45dd}
+#bUse{background:#f2a900bb;color:#111}
+/* left side: joystick, run toggle and a second fire button for the left thumb */
+#stick{left:calc(var(--sl) + 16px);bottom:calc(var(--sb) + 16px);width:calc(var(--u)*2.7);height:calc(var(--u)*2.7);border-radius:50%;background:#fff2;border:2px solid #fff4;touch-action:none;box-sizing:border-box}
+#knob{position:absolute;left:50%;top:50%;width:42%;height:42%;border-radius:50%;background:#fff6;border:2px solid #fffa;pointer-events:none;
+  transform:translate(calc(-50% + var(--kx,0px)),calc(-50% + var(--ky,0px)))}
+#bSprint{left:calc(var(--sl) + 16px);bottom:calc(var(--sb) + 16px + var(--u)*2.85)}
+#bFireL{left:calc(var(--sl) + 26px + var(--u)*2.7);bottom:calc(var(--sb) + 16px + var(--u)*.5);width:calc(var(--u)*1.3);height:calc(var(--u)*1.3);background:#c0392b99}
+#bFireL.on{background:#ff5a45cc}
+
+/* voice + chat + menu buttons: top-right on touch, bottom-left on desktop */
+.tb{pointer-events:auto;width:var(--tb);height:var(--tb);font-size:calc(var(--tb)*.5)}
+#bMic{left:max(24px,env(safe-area-inset-left));bottom:24px;width:44px;height:44px;font-size:18px}
+#bChat{left:calc(max(24px,env(safe-area-inset-left)) + 54px);bottom:24px;width:44px;height:44px;font-size:18px}
+#bMenu{top:calc(var(--st) + 8px);right:calc(var(--sr) + 8px)}
+body.touchui #bChat,body.touchui #bMic{left:auto;bottom:auto;top:calc(var(--st) + 8px);width:var(--tb);height:var(--tb);font-size:calc(var(--tb)*.5)}
+body.touchui #bChat{right:calc(var(--sr) + 8px + var(--tb) + 6px)}
+body.touchui #bMic{right:calc(var(--sr) + 8px + (var(--tb) + 6px)*2)}
 #bMic[data-s=off]{opacity:.75}
 #bMic[data-s=idle]{background:#0b4a22cc;border-color:#7dffa8aa}
 #bMic[data-s=ptt]{background:#1c4f9acc}
 #bMic[data-s=muted]{background:#b02a2acc}
 #bMic[data-s=live]{background:#1fbf55;border-color:#fff;box-shadow:0 0 14px #3dff8a}
+
+/* touch layout of the HUD: minimap top-left (like PUBG), tap it to enlarge */
+body.touchui #map:not(.big){pointer-events:auto;left:calc(var(--sl) + 8px);right:auto;top:calc(var(--st) + 8px);width:clamp(84px,26vh,120px);height:clamp(84px,26vh,120px)}
+body.touchui #map.big{pointer-events:auto}
+body.touchui #top{top:calc(var(--st) + 6px);font-size:13px}
+body.touchui #ammo{bottom:calc(var(--sb) + 26px);font-size:12px;max-width:32vw;white-space:normal;text-align:center}
+body.touchui #hp{bottom:calc(var(--sb) + 10px);width:min(240px,26vw)}
+body.touchui #prompt{pointer-events:auto;bottom:calc(var(--sb) + 66px);font-size:12px}
+body.touchui #feed{top:calc(var(--st) + var(--tb) + 16px);right:calc(var(--sr) + 8px);font-size:11px}
+body.touchui #chatLog{left:calc(var(--sl) + clamp(84px,26vh,120px) + 16px);top:calc(var(--st) + 30px);width:min(34vw,300px);font-size:12px}
+
+/* voice + chat log */
 #chatLog{left:max(12px,env(safe-area-inset-left));top:44px;width:min(46vw,380px);font-size:13px}
 #chatLog div{background:#0006;padding:2px 8px;margin-bottom:2px;border-radius:6px;word-break:break-word}
 #chatLog .sys{color:#ffd76a}#chatLog .dead{opacity:.7}
@@ -60,9 +97,6 @@ select{padding:6px 8px;margin-left:6px}
 #chatRow input{flex:1;min-width:0;text-align:left;font-size:16px}
 #chatRow button{min-height:40px}
 @media(pointer:coarse){
-  #ammo{left:12px;top:8px;bottom:auto;transform:none}
-  #map:not(.big){width:120px;height:120px}
-  #feed{top:140px}
   #menu small{display:none}
   #menu button,#menu select,#menu input[type=text]{min-height:44px}
 }
@@ -70,6 +104,7 @@ select{padding:6px 8px;margin-left:6px}
 </style>
 </head>
 <body>
+<div id="scope" class="f"><i></i></div>
 <div id="top" class="f"></div><canvas id="map" class="f" width="200" height="200"></canvas><div id="feed" class="f"></div>
 <div id="cross" class="f">+</div><div id="ammo" class="f"></div><div id="prompt" class="f" hidden></div><div id="hp" class="f"><i></i></div>
 <div id="hurt" class="f"></div><div id="rotate" class="f">Rotate your phone sideways for the best view</div>
@@ -81,27 +116,37 @@ select{padding:6px 8px;margin-left:6px}
   <div id="chatRow"><input id="chatIn" type="text" maxlength="80" placeholder="Type a message…" enterkeyhint="send" autocomplete="off"><button id="chatSend">Send</button><button id="chatX">✕</button></div>
 </div>
 <div id="touch" hidden>
-  <div id="stick" class="f"></div>
-  <button id="bFire" class="t f" data-k="fire">Fire</button>
-  <button id="bJump" class="t f" data-k="jump">Jump</button>
-  <button id="bAds" class="t f" data-k="ads">ADS</button>
-  <button id="bCrouch" class="t f" data-k="crouch">Crouch</button>
-  <button id="bReload" class="t f" data-k="reload">Reload</button>
-  <button id="bSwap" class="t f" data-k="swap">Swap</button>
-  <button id="bUse" class="t f" data-k="use">Use</button>
-  <button id="bNade" class="t f" data-k="nade">Nade</button>
-  <button id="bHeal" class="t f" data-k="heal">Heal</button>
+  <div id="stick" class="f"><i id="knob"></i></div>
+  <button id="bSprint" class="t f" data-k="sprint">Auto
+Run</button>
+  <button id="bFireL" class="t f" data-k="fire">Fire</button>
+
+  <button id="bFire"   class="t tr f" data-k="fire"   style="--c:0;--r:0">Fire</button>
+  <button id="bJump"   class="t tr f" data-k="jump"   style="--c:0;--r:2">Jump</button>
+  <button id="bUse"    class="t tr f" data-k="use"    style="--c:1;--r:2">Use</button>
+  <button id="bAds"    class="t tr f" data-k="ads"    style="--c:2;--r:0">Aim</button>
+  <button id="bScope"  class="t tr f" data-k="scope"  style="--c:2;--r:1">Scope
+1x</button>
+  <button id="bCrouch" class="t tr f" data-k="crouch" style="--c:2;--r:2">Crouch</button>
+  <button id="bReload" class="t tr f" data-k="reload" style="--c:3;--r:0">Reload</button>
+  <button id="bSwap"   class="t tr f" data-k="swap"   style="--c:3;--r:1">Swap</button>
+  <button id="bProne"  class="t tr f" data-k="prone"  style="--c:3;--r:2">Prone</button>
+  <button id="bNade"   class="t tr f" data-k="nade"   style="--c:4;--r:0">Nade</button>
+  <button id="bHeal"   class="t tr f" data-k="heal"   style="--c:4;--r:1">Heal</button>
+  <button id="bMenu"   class="tb f"   data-k="menu" aria-label="Menu">☰</button>
 </div>
 <div id="menu" class="f">
   <h2 id="title">The Battle of Librarians</h2><div id="info">Connecting…</div>
   <input id="name" type="text" maxlength="12" placeholder="Your name" autocomplete="off">
   <label><input id="fill" type="checkbox" checked> Fill empty slots with bots</label>
   <label><input id="usetouch" type="checkbox"> Touch controls</label>
+  <label><input id="fs" type="checkbox"> Full screen (more room for the controls)</label>
   <label><input id="sound" type="checkbox" checked> Sound</label>
+  <label>Look sensitivity <input id="sens" type="range" min="40" max="200" step="5" value="100"></label>
   <label>Voice chat <select id="voiceSel"><option value="off">Off</option><option value="open">Open mic</option><option value="ptt">Push to talk</option></select></label>
   <label>Graphics <select id="quality"><option value="low">Low (fastest)</option><option value="medium">Medium</option><option value="high">High (best looking)</option></select></label>
   <button id="start">Start now</button><button id="resume">Close menu</button>
-  <small>WASD move · Shift sprint · Space jump · C crouch · Z prone<br>Left click fire · Right click aim · R reload · 1/2 swap gun · M map<br>F / E use (pick up loot, enter / exit car) · G grenade · H medkit<br>Enter chat · V talk (hold in push-to-talk, mute/unmute in open mic)<br>Car: W/S gas &amp; reverse · A/D steer · Space brake</small>
+  <small>WASD move · Shift sprint · Space jump · C crouch · Z prone<br>Left click fire · Right click aim · Q cycle scope · R reload · 1/2 swap gun · M map<br>F / E use (pick up loot, enter / exit car) · G grenade · H medkit<br>Enter chat · V talk (hold in push-to-talk, mute/unmute in open mic)<br>Car: W/S gas &amp; reverse · A/D steer · Space brake</small>
 </div>
 <script type="module" src="./main.ts"></script>
 <script>if("serviceWorker"in navigator)addEventListener("load",()=>navigator.serviceWorker.register("/sw.js").catch(()=>{}))</script>
