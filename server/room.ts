@@ -1,7 +1,7 @@
 import { Room, Client } from 'colyseus';
 import { Schema, MapSchema, type } from '@colyseus/schema';
 import {
-  SLOTS, WEAPONS, WeaponId, ZONE, EYE, VEHICLES, VehicleKind, LootKind, LOOT_WEIGHTS,
+  SLOTS, WEAPONS, WeaponId, ZONE, EYE, VEHICLES, VehicleKind, LootKind, LOOT_WEIGHTS, SCOPES, SCOPE_IDS, ScopeId,
   buildings, towns, covers, heightAt, solidAt, surfaceAt, blocked, isRoad, step, Input,
 } from '../shared/game';
 
@@ -13,6 +13,7 @@ class Player extends Schema {
   @type('string') weapon = 'pistol'; @type('string') other = ''; @type('uint8') ammo = 15; @type('boolean') reloading = false;
   @type('uint8') meds = 0; @type('uint8') nades = 2; @type('string') vehicle = '';
   @type('uint16') kills = 0; @type('uint32') seq = 0;
+  @type('uint8') scopes = 0; // scope items you own (bit flags, see SCOPES in shared/game.ts)
   @type('boolean') voice = false; @type('boolean') talk = false; // voice chat joined / currently speaking
 }
 class Loot extends Schema { @type('string') kind = ''; @type('number') x = 0; @type('number') y = 0; @type('number') z = 0; }
@@ -174,6 +175,10 @@ export class BattleRoom extends Room<State> {
         else p.other = p.weapon;
         p.weapon = w; p.ammo = d.ammo[w] = WEAPONS[w].mag; p.reloading = false; d.cooldown = 0.4;
       }
+    } else if (k in SCOPES) {
+      const bit = SCOPES[k as ScopeId].bit;
+      if (p.scopes & bit) return false; // already have this scope: leave it on the ground
+      p.scopes |= bit;
     } else if (k === 'medkit') p.meds = Math.min(4, p.meds + 1);
     else if (k === 'armor') p.armor = 100;
     else if (k === 'helmet') p.helmet = true;
@@ -333,6 +338,7 @@ export class BattleRoom extends Room<State> {
     this.unseat(id);
     for (const [i, w] of [p.weapon, p.other].filter(w => w && w !== 'pistol').entries()) this.spawnLoot(w, p.x + i * 0.9, p.z); // death drop
     if (p.meds) this.spawnLoot('medkit', p.x - 0.9, p.z);
+    SCOPE_IDS.filter(sid => p.scopes & SCOPES[sid].bit).forEach((sid, i) => this.spawnLoot(sid, p.x - 0.9, p.z + 0.9 * (i + 1))); // scopes drop too
     const killer = this.state.players.get(by);
     if (killer && by !== id) killer.kills++;
     this.broadcast('kill', `${killer && by !== id ? killer.name : 'Blue Zone'} eliminated ${p.name} (${how})`);
