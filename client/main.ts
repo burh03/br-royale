@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { Client, Room } from 'colyseus.js';
 import {
   HALF, SLOTS, WEAPONS, VEHICLES, LOOT_NAMES, EYE, walls, covers, buildings, towns, roads, peaks,
-  heightAt, isRoad, step, Body, Input, WeaponId,
+  heightAt, isRoad, step, Body, Input, WeaponId, SCOPES, SCOPE_IDS, ScopeId, scopeList, fovFor,
 } from '../shared/game';
 import { createFx } from './fx';
 import { createComms } from './comms';
@@ -455,7 +455,8 @@ const vMeshes = new Map<string, THREE.Group>();
 
 // ---------- loot ----------
 const lootGeo = { gun: new THREE.BoxGeometry(0.95, 0.2, 0.24), kit: new THREE.BoxGeometry(0.5, 0.32, 0.38), vest: new THREE.BoxGeometry(0.5, 0.55, 0.24),
-  helm: new THREE.SphereGeometry(0.3, 8, 6, 0, Math.PI * 2, 0, Math.PI / 2), nade: new THREE.SphereGeometry(0.17, 8, 6) };
+  helm: new THREE.SphereGeometry(0.3, 8, 6, 0, Math.PI * 2, 0, Math.PI / 2), nade: new THREE.SphereGeometry(0.17, 8, 6),
+  scope: new THREE.CylinderGeometry(0.13, 0.13, 0.6, 10).rotateZ(Math.PI / 2) }; // a scope lying on its side
 const beamGeo = new THREE.CylinderGeometry(0.07, 0.07, 4, 6, 1, true).translate(0, 2, 0);
 const basicCache = new Map<string, THREE.Material>();
 const basic = (color: number, beam = false) => {
@@ -463,10 +464,11 @@ const basic = (color: number, beam = false) => {
   if (!m) { m = new THREE.MeshBasicMaterial(beam ? { color, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false } : { color, toneMapped: false }); basicCache.set(k, m); }
   return m;
 };
-const LOOT_COLORS: Record<string, number> = { medkit: 0xffffff, armor: 0x4a7bd0, helmet: 0x7aa14e, grenade: 0x58b04a };
+const LOOT_COLORS: Record<string, number> = { medkit: 0xffffff, armor: 0x4a7bd0, helmet: 0x7aa14e, grenade: 0x58b04a,
+  ...Object.fromEntries(SCOPE_IDS.map(id => [id, SCOPES[id].color])) };
 function makeLoot(kind: string) {
   const g = new THREE.Group(), c = kind in WEAPONS ? WEAPONS[kind as WeaponId].color : LOOT_COLORS[kind];
-  const geo = kind in WEAPONS ? lootGeo.gun : kind === 'medkit' ? lootGeo.kit : kind === 'armor' ? lootGeo.vest : kind === 'helmet' ? lootGeo.helm : lootGeo.nade;
+  const geo = kind in WEAPONS ? lootGeo.gun : kind in SCOPES ? lootGeo.scope : kind === 'medkit' ? lootGeo.kit : kind === 'armor' ? lootGeo.vest : kind === 'helmet' ? lootGeo.helm : lootGeo.nade;
   const item = new THREE.Mesh(geo, basic(c)); item.position.y = 0.5; g.add(item);
   g.add(new THREE.Mesh(beamGeo, basic(c, true)));
   return g;
@@ -482,7 +484,11 @@ const tracerMat = new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: tr
 const tracers: { m: THREE.Mesh; v: THREE.Vector3; life: number }[] = [];
 const keys: Record<string, boolean> = {};
 const stick = { x: 0, y: 0 };
-let yaw = 0, pitch = 0, ads = false, firing = false, semi = false, stance = 0, seq = 0, spectate = '', room: Room;
+// Fire is tracked three ways so a shot can never be lost: the mouse, every finger currently on a Fire button,
+// and a short "tap grace" window (fireTap) so a tap that starts AND ends between two frames still shoots once.
+let yaw = 0, pitch = 0, ads = false, mouseFire = false, semi = false, fireTap = 0, stance = 0, seq = 0, spectate = '', room: Room;
+const fireHolds = new Set<number>();
+let scopeMag = 1, lastScopes = 0, autoRun = false, sens = 1, targetFov = 70;
 const shotDir = new THREE.Vector3(0, 0, 1);
 const me: Body = { x: 0, y: 0, z: 0, vy: 0 };
 let pending: Input[] = [];
@@ -547,11 +553,28 @@ connect().catch(() => ($('#info').textContent = 'Cannot reach the game server. I
 // controls
 const touchBox = $<HTMLInputElement>('#usetouch');
 touchBox.checked = matchMedia('(pointer: coarse)').matches;
-$('#touch').hidden = !touchBox.checked;
-touchBox.onchange = () => ($('#touch').hidden = !touchBox.checked);
+const applyTouch = () => { $('#touch').hidden = !touchBox.checked; document.body.classList.toggle('touchui', touchBox.checked); }; // touchui = phone layout of the HUD
+applyTouch(); touchBox.onchange = applyTouch;
+const useKey = () => (touchBox.checked ? 'Tap' : 'F');
+
+// full screen: hides the browser bars so the buttons get the whole screen (phones only, needs a tap to start)
+const fsBox = $<HTMLInputElement>('#fs');
+try { const v = localStorage.getItem('fs'); fsBox.checked = v ? v === 'on' : coarse; } catch { fsBox.checked = coarse; }
+fsBox.onchange = () => { try { localStorage.setItem('fs', fsBox.checked ? 'on' : 'off'); } catch {} if (!fsBox.checked && document.fullscreenElement) document.exitFullscreen?.(); };
+async function goFullscreen() {
+  if (!fsBox.checked || document.fullscreenElement || !document.documentElement.requestFullscreen) return;
+  try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); await (screen.orientation as any)?.lock?.('landscape'); } catch {}
+}
+
+// look sensitivity (saved on this device)
+const sensBox = $<HTMLInputElement>('#sens');
+try { const v = Number(localStorage.getItem('sens')); if (v >= 40 && v <= 200) sensBox.value = String(v); } catch {}
+sens = Number(sensBox.value) / 100;
+sensBox.oninput = () => { sens = Number(sensBox.value) / 100; try { localStorage.setItem('sens', sensBox.value); } catch {} };
+
 const play = () => {
   (document.activeElement as HTMLElement)?.blur?.(); $('#menu').hidden = true;
-  if (!touchBox.checked) renderer.domElement.requestPointerLock?.();
+  if (!touchBox.checked) renderer.domElement.requestPointerLock?.(); else goFullscreen();
   comms?.applyMenu(); // start / stop voice chat to match the menu choice (needs this tap to allow the mic)
 };
 $('#resume').onclick = play;
@@ -559,10 +582,18 @@ $('#start').onclick = () => {
   if ($('#start').textContent === 'Play again') return location.reload();
   room?.send('start'); play();
 };
+const myPlayer = () => (room?.state as any)?.players?.get(room.sessionId);
 const press = (k: string) => {
   if (k === 'reload') room?.send('reload');
   if (k === 'swap') { room?.send('swap'); ads = false; }
   if (k === 'ads') ads = !ads;
+  if (k === 'scope') { // next zoom level this gun can use (its own, then every scope you picked up)
+    const p = myPlayer();
+    if (p) { const list = scopeList(p.weapon as WeaponId, p.scopes || 0); scopeMag = list[(list.indexOf(scopeMag) + 1) % list.length]; }
+  }
+  if (k === 'sprint') autoRun = !autoRun;
+  if (k === 'menu') $('#menu').hidden = false;
+  if (k === 'map') $('#map').classList.toggle('big');
   if (k === 'crouch') stance = stance === 1 ? 0 : 1;
   if (k === 'prone') stance = stance === 2 ? 0 : 2;
   if (k === 'use') { room?.send('use'); sfx.pickup(); }
@@ -573,16 +604,18 @@ addEventListener('keydown', e => {
   if (e.target instanceof HTMLInputElement && e.target.type === 'text') return; // typing the name
   keys[e.code] = true;
   if (e.repeat) return;
-  const action = ({ KeyR: 'reload', Digit1: 'swap', Digit2: 'swap', KeyC: 'crouch', KeyZ: 'prone', KeyF: 'use', KeyE: 'use', KeyG: 'nade', KeyH: 'heal' } as any)[e.code];
+  const action = ({ KeyR: 'reload', Digit1: 'swap', Digit2: 'swap', KeyC: 'crouch', KeyZ: 'prone', KeyF: 'use', KeyE: 'use', KeyG: 'nade', KeyH: 'heal', KeyQ: 'scope' } as any)[e.code];
   if (action) press(action);
   if (e.code === 'KeyM') $('#map').classList.toggle('big');
   if (e.code === 'Escape') $('#menu').hidden = false;
 });
 addEventListener('keyup', e => (keys[e.code] = false));
-addEventListener('blur', () => { firing = false; for (const k in keys) keys[k] = false; });
+addEventListener('blur', () => { mouseFire = false; fireHolds.clear(); for (const k in keys) keys[k] = false; });
 addEventListener('contextmenu', e => e.preventDefault());
 const look = (dx: number, dy: number) => {
-  const k = ads ? 0.0012 : 0.004;
+  // while aiming, turn slower the more you are zoomed in, so a 8x scope is as steady as a 1x sight
+  const zoom = ads ? Math.tan((targetFov * Math.PI) / 360) / Math.tan((35 * Math.PI) / 180) : 1;
+  const k = 0.004 * sens * (ads ? 0.55 * zoom : 1);
   yaw -= dx * k; pitch = Math.max(-1.2, Math.min(1.2, pitch - dy * k));
 };
 const drags = new Map<number, { x: number; y: number }>();
@@ -590,7 +623,7 @@ const drag = (e: PointerEvent) => { drags.set(e.pointerId, { x: e.clientX, y: e.
 renderer.domElement.addEventListener('pointerdown', e => {
   if (e.pointerType !== 'mouse') return drag(e);
   if (!document.pointerLockElement) return play();
-  if (e.button === 0) { firing = true; semi = true; }
+  if (e.button === 0) { mouseFire = true; semi = true; fireTap = 0.2; }
   if (e.button === 2) press('ads');
 });
 addEventListener('mousemove', e => { if (document.pointerLockElement) look(e.movementX, e.movementY); });
@@ -598,23 +631,47 @@ addEventListener('pointermove', e => {
   const d = drags.get(e.pointerId);
   if (d) { look(e.clientX - d.x, e.clientY - d.y); d.x = e.clientX; d.y = e.clientY; }
 });
-const end = (e: PointerEvent) => { drags.delete(e.pointerId); if (e.pointerType === 'mouse' && e.button === 0) firing = false; };
+const end = (e: PointerEvent) => { drags.delete(e.pointerId); if (e.pointerType === 'mouse' && e.button === 0) mouseFire = false; };
 addEventListener('pointerup', end); addEventListener('pointercancel', end);
-document.querySelectorAll<HTMLElement>('.t').forEach(b => {
-  const k = b.dataset.k!;
-  b.onpointerdown = e => { if (k === 'fire') { firing = true; semi = true; drag(e); } else if (k === 'jump') { keys.Space = true; b.setPointerCapture(e.pointerId); } else press(k); };
-  b.onlostpointercapture = () => { if (k === 'fire') firing = false; if (k === 'jump') keys.Space = false; };
+
+// on-screen buttons. Each finger is tracked by its own pointer id, so Fire + joystick + Jump can all be held at once.
+document.querySelectorAll<HTMLElement>('#touch [data-k]').forEach(b => {
+  const k = b.dataset.k!, mine = new Set<number>();
+  b.addEventListener('pointerdown', e => {
+    e.preventDefault(); mine.add(e.pointerId); b.setPointerCapture(e.pointerId); b.classList.add('on');
+    if (k === 'fire') { fireHolds.add(e.pointerId); semi = true; fireTap = 0.2; drags.set(e.pointerId, { x: e.clientX, y: e.clientY }); } // sliding the fire finger still turns the camera
+    else if (k === 'jump') keys.Space = true;
+    else press(k);
+  });
+  const up = (e: PointerEvent) => {
+    if (!mine.delete(e.pointerId)) return;
+    if (!mine.size) b.classList.remove('on');
+    if (k === 'fire') { fireHolds.delete(e.pointerId); drags.delete(e.pointerId); }
+    else if (k === 'jump' && !mine.size) keys.Space = false;
+  };
+  b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('lostpointercapture', up);
 });
-const pad = $('#stick');
+$('#map').addEventListener('pointerdown', e => { if (touchBox.checked) { e.preventDefault(); press('map'); } }); // tap the minimap to enlarge / close it
+$('#prompt').addEventListener('pointerdown', e => { if (touchBox.checked) { e.preventDefault(); press('use'); } }); // tap the "Pick up ..." hint to pick it up
+
+// joystick: the knob follows your thumb; push it all the way up to sprint, push gently to walk
+const pad = $('#stick'), knob = $('#knob');
 let padId = -1;
+const knobTo = (x: number, y: number) => { knob.style.setProperty('--kx', `${x}px`); knob.style.setProperty('--ky', `${y}px`); };
 const padMove = (e: PointerEvent) => {
   if (e.pointerId !== padId) return;
-  const r = pad.getBoundingClientRect();
-  stick.x = Math.max(-1, Math.min(1, (e.clientX - r.left - 60) / 45)); stick.y = Math.max(-1, Math.min(1, (e.clientY - r.top - 60) / 45));
+  const r = pad.getBoundingClientRect(), rad = (r.width / 2) * 0.8; // full speed at 80% of the way to the edge
+  let dx = (e.clientX - (r.left + r.width / 2)) / rad, dy = (e.clientY - (r.top + r.height / 2)) / rad;
+  const m = Math.hypot(dx, dy);
+  if (m > 1) { dx /= m; dy /= m; }
+  const dead = m < 0.12; // a tiny thumb wobble does nothing
+  stick.x = dead ? 0 : dx; stick.y = dead ? 0 : dy;
+  knobTo(dx * rad, dy * rad);
 };
-pad.onpointerdown = e => { padId = e.pointerId; pad.setPointerCapture(padId); padMove(e); };
+pad.onpointerdown = e => { e.preventDefault(); padId = e.pointerId; pad.setPointerCapture(padId); padMove(e); };
 pad.onpointermove = padMove;
-pad.onlostpointercapture = () => { padId = -1; stick.x = stick.y = 0; };
+const padEnd = (e: PointerEvent) => { if (e.pointerId !== padId) return; padId = -1; stick.x = stick.y = 0; knobTo(0, 0); };
+pad.onpointerup = padEnd; pad.onpointercancel = padEnd; pad.onlostpointercapture = padEnd;
 
 // ---------- HUD + minimap ----------
 const map = $<HTMLCanvasElement>('#map').getContext('2d')!;
@@ -624,7 +681,7 @@ function hud(s: any, p: any, alt: number) {
   const dirs = ['S', 'SE', 'E', 'NE', 'N', 'NW', 'W', 'SW'];
   const heading = ((Math.round(yaw / (Math.PI / 4)) % 8) + 8) % 8;
   const zone = s.phase === 'play' ? ` · ${s.shrinking ? 'Zone closing' : 'Zone closes in'} ${Math.ceil(s.zt)}s` : '';
-  $('#top').textContent = `${dirs[heading]} · Alive ${alive}${zone}` + (alt > 6 ? ` · Alt ${Math.round(alt)}m` : '') + (p && !p.alive ? ` · Spectating ${s.players.get(spectate)?.name ?? ''}` : '');
+  $('#top').textContent = `${dirs[heading]} · Alive ${alive}${zone}` + (alt > 6 ? ` · Alt ${Math.round(alt)}m` : '') + ` · ${Math.round(fps)} fps` + (p && !p.alive ? ` · Spectating ${s.players.get(spectate)?.name ?? ''}` : '');
   if (s.phase === 'lobby') $('#info').textContent = `${s.players.size}/${SLOTS} players · drop starts in ${Math.ceil(s.countdown)}s`;
   const W = p && WEAPONS[p.weapon as WeaponId];
   $('#ammo').textContent = p ? `${W.name} ${p.reloading ? 'reloading…' : p.ammo}/${W.mag}${p.other ? ` [${WEAPONS[p.other as WeaponId].name}]` : ''}  ·  🛡 ${Math.round(p.armor)}${p.helmet ? ' ⛑' : ''}  ·  Med ${p.meds}  ·  Nade ${p.nades}  ·  Kills ${p.kills}` : '';
@@ -645,12 +702,14 @@ function hud(s: any, p: any, alt: number) {
 }
 
 const clock = new THREE.Clock();
-const hurt = $('#hurt'), promptEl = $('#prompt');
+const hurt = $('#hurt'), promptEl = $('#prompt'), scopeEl = $('#scope'), crossEl = $('#cross');
+const bAds = $('#bAds'), bSprint = $('#bSprint'), bCrouch = $('#bCrouch'), bProne = $('#bProne'), bScope = $('#bScope');
 const eyeV = new THREE.Vector3();
-let sendT = 0, driveT = 0, lastHp = 100, time = 0, lastReload = false, zoneT = 0, stepAcc = 0;
+let fps = 60, sendT = 0, driveT = 0, lastHp = 100, time = 0, lastReload = false, zoneT = 0, stepAcc = 0, scopeShown = '';
 renderer.setAnimationLoop(() => {
-  const dt = Math.min(clock.getDelta(), 0.05), s = room?.state as any;
+  const rawDt = clock.getDelta(), dt = Math.min(rawDt, 0.05), s = room?.state as any;
   time += dt;
+  fps += (1 / Math.max(rawDt, 0.001) - fps) * 0.05; // smoothed frames per second, shown in the top bar
   const p = s?.players?.get(room.sessionId);
   if (p) {
     const axis = (a: string, b: string) => (keys[a] ? 1 : 0) - (keys[b] ? 1 : 0);
@@ -660,7 +719,7 @@ renderer.setAnimationLoop(() => {
     if (s.phase === 'play' && p.alive && !p.vehicle) {
       const input: Input = {
         seq: ++seq, dt, yaw, stance, jump: !!keys.Space, mx, mz,
-        sprint: !!keys.ShiftLeft || stick.y < -0.95,
+        sprint: !!keys.ShiftLeft || stick.y < -0.9 || (autoRun && mz > 0.3), // joystick pushed to the top, or "Auto Run" is on
       };
       step(me, input); pending.push(input); room.send('input', input);
       const moving = Math.hypot(input.mx, input.mz) > 0.1 && myAlt < 1;
@@ -761,16 +820,35 @@ renderer.setAnimationLoop(() => {
     const aim = camera.position.clone().addScaledVector(dir, 80);
     camera.lookAt(aim);
     shotDir.copy(aim).sub(eye).normalize();
-    const W = WEAPONS[p.weapon as WeaponId], fov = ads ? W.fov : 70;
-    if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
-    if (firing && p.alive && !p.vehicle && (sendT -= dt) <= 0 && s.phase === 'play') {
+    const W = WEAPONS[p.weapon as WeaponId];
+    // scopes: keep the chosen zoom valid for this gun, and switch to a scope as soon as you pick it up
+    const owned = p.scopes || 0, list = scopeList(p.weapon as WeaponId, owned);
+    if (owned !== lastScopes) {
+      const gained = owned & ~lastScopes; lastScopes = owned;
+      for (const id of SCOPE_IDS) if ((gained & SCOPES[id].bit) && list.includes(SCOPES[id].mag)) scopeMag = SCOPES[id].mag;
+    }
+    if (!list.includes(scopeMag)) scopeMag = list[0];
+    targetFov = ads ? (scopeMag > 1 ? fovFor(scopeMag) : W.fov) : 70;
+    if (Math.abs(camera.fov - targetFov) > 0.05) { camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 16); camera.updateProjectionMatrix(); } // quick smooth zoom
+    const aiming = ads && p.alive;
+    const scopeCls = !aiming ? '' : scopeMag === 1 ? 'dot' : scopeMag < 4 ? 'mid' : 'lens';
+    if (scopeShown !== scopeCls) { scopeShown = scopeCls; scopeEl.className = ('f ' + scopeCls).trim(); crossEl.style.visibility = scopeCls ? 'hidden' : ''; }
+    // fire: held (mouse or any finger on a Fire button) or just tapped
+    const wantFire = mouseFire || fireHolds.size > 0;
+    if (fireTap > 0) fireTap -= dt;
+    if ((wantFire || fireTap > 0) && p.alive && !p.vehicle && s.phase === 'play' && (sendT -= dt) <= 0) {
       if (W.auto || semi) {
         room.send('fire', { x: shotDir.x, y: shotDir.y, z: shotDir.z });
-        sendT = W.rate; semi = false;
+        sendT = W.rate; semi = false; fireTap = 0;
         pitch += W.recoil; yaw += (Math.random() - 0.5) * W.recoil * 0.8; // recoil
       } else sendT = 0;
     }
-    if (!firing) sendT = 0;
+    if (!wantFire && fireTap <= 0) sendT = 0;
+    // highlight the buttons that are switched on
+    bAds.classList.toggle('act', ads); bSprint.classList.toggle('act', autoRun);
+    bCrouch.classList.toggle('act', stance === 1); bProne.classList.toggle('act', stance === 2);
+    const scopeTxt = `Scope\n${scopeMag}x`; if (bScope.textContent !== scopeTxt) bScope.textContent = scopeTxt;
+    bScope.classList.toggle('act', scopeMag > W.scope);
     blue.position.set(s.zx, 20, s.zz); blue.scale.set(s.zr, 1, s.zr);
     white.position.set(s.nx, heightAt(s.nx, s.nz), s.nz); white.scale.set(s.nr, 1, s.nr);
     sun.position.set(view.x + 60, 100, view.z + 30); sun.target.position.set(view.x, 0, view.z);
@@ -781,13 +859,17 @@ renderer.setAnimationLoop(() => {
     // context hint: loot / vehicle / parachute
     let hint = '';
     if (p.alive && s.phase === 'play') {
-      if (p.vehicle) hint = 'F  Exit vehicle';
-      else if (myAlt > 45) hint = 'Skydiving: hold W to glide · parachute opens at 45 m';
+      const K = useKey();
+      if (p.vehicle) hint = `${K}  Exit vehicle`;
+      else if (myAlt > 45) hint = touchBox.checked ? 'Skydiving: push the stick up to glide · parachute opens at 45 m' : 'Skydiving: hold W to glide · parachute opens at 45 m';
       else if (myAlt > 6) hint = `Parachute open · ${Math.round(myAlt)} m`;
       else {
         let bd = 3, name = '';
-        s.loot.forEach((l: any) => { const d = Math.hypot(l.x - me.x, l.z - me.z); if (d < bd) { bd = d; name = `F  Pick up ${lootName(l.kind)}`; } });
-        if (!name) s.vehicles.forEach((v: any) => { const d = Math.hypot(v.x - me.x, v.z - me.z); if (d < 5 && (!v.driver || (!v.rider && VEHICLES[v.kind as keyof typeof VEHICLES].seats > 1))) name = `F  ${v.driver ? 'Ride in' : 'Drive'} ${VEHICLES[v.kind as keyof typeof VEHICLES].name}`; });
+        s.loot.forEach((l: any) => {
+          if (l.kind in SCOPES && (owned & SCOPES[l.kind as ScopeId].bit)) return; // you already have this scope
+          const d = Math.hypot(l.x - me.x, l.z - me.z); if (d < bd) { bd = d; name = `${K}  Pick up ${lootName(l.kind)}`; }
+        });
+        if (!name) s.vehicles.forEach((v: any) => { const d = Math.hypot(v.x - me.x, v.z - me.z); if (d < 5 && (!v.driver || (!v.rider && VEHICLES[v.kind as keyof typeof VEHICLES].seats > 1))) name = `${K}  ${v.driver ? 'Ride in' : 'Drive'} ${VEHICLES[v.kind as keyof typeof VEHICLES].name}`; });
         hint = name;
       }
     }
